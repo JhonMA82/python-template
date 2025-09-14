@@ -1,54 +1,24 @@
-#!/bin/bash
-# Script para crear proyecto Python con estándares modernos
-# Uso: curl -sSL https://raw.githubusercontent.com/USERNAME/python-template/main/setup_python.sh | bash -s PROJECT_NAME
+# setup_python.ps1
+param(
+    [string]$ProjectName = "mi-proyecto"
+)
 
-set -e
+Write-Host "🚀 Creando proyecto Python: $ProjectName" -ForegroundColor Green
 
-PROJECT_NAME=${1:-"mi-proyecto"}
-GITHUB_USER=${2:-"tu-usuario"}
-REPO_NAME=${3:-"python-template"}
-REPO_URL="https://raw.githubusercontent.com/$GITHUB_USER/$REPO_NAME/main"
-
-echo "🚀 Creando proyecto Python moderno: $PROJECT_NAME"
-
-# Verificar que uv está instalado
-if ! command -v uv &> /dev/null; then
-    echo "❌ uv no está instalado. Instalando..."
-    curl -LsSf https://astral.sh/uv/install.sh | sh
-    export PATH="$HOME/.cargo/bin:$PATH"
-fi
-
-# Crear proyecto con uv
-echo "📦 Creando estructura base con uv..."
-uv init --package "$PROJECT_NAME"
-cd "$PROJECT_NAME"
-
-echo "⬇️ Descargando archivos de configuración..."
-
-# Función para descargar con manejo de errores
-download_file() {
-    local url="$1"
-    local output="$2"
-    local description="$3"
-    
-    if curl -sSL "$url" -o "$output" 2>/dev/null; then
-        echo "✅ $description descargado"
-    else
-        echo "⚠️ No se pudo descargar $description, usando configuración básica"
-        return 1
-    fi
+# Instalar uv si no existe
+if (!(Get-Command uv -ErrorAction SilentlyContinue)) {
+    Write-Host "❌ Instalando uv..." -ForegroundColor Red
+    irm https://astral.sh/uv/install.ps1 | iex
+    # Reiniciar PowerShell o agregar al PATH
+    $env:PATH += ";$env:LOCALAPPDATA\Programs\uv"
 }
 
-# Descargar archivos de configuración
-download_file "$REPO_URL/templates/.claude.md" ".claude.md" "Claude rules"
-download_file "$REPO_URL/templates/.pre-commit-config.yaml" ".pre-commit-config.yaml" "Pre-commit config"
+# Crear proyecto con uv
+uv init --package $ProjectName
+Set-Location $ProjectName
 
-# Descargar y agregar configuración a pyproject.toml
-if curl -sSL "$REPO_URL/templates/pyproject.toml.append" >> pyproject.toml 2>/dev/null; then
-    echo "✅ Configuración pyproject.toml agregada"
-else
-    echo "⚠️ Usando configuración pyproject.toml básica"
-    cat >> pyproject.toml << 'EOF'
+# Configuración básica
+Add-Content -Path "pyproject.toml" -Value @"
 
 [tool.ruff]
 line-length = 88
@@ -67,15 +37,10 @@ warn_return_any = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--cov=src", "--cov-fail-under=80"]
-EOF
-fi
+"@
 
-# Crear main.py
-MAIN_PATH="src/$(echo "$PROJECT_NAME" | tr '-' '_')/main.py"
-if download_file "$REPO_URL/templates/main.py.template" "$MAIN_PATH" "Main template"; then
-    sed -i.bak "s/PROJECT_NAME_PLACEHOLDER/$(echo "$PROJECT_NAME" | tr '-' '_')/g" "$MAIN_PATH" && rm -f "$MAIN_PATH.bak"
-else
-    cat > "$MAIN_PATH" << 'EOF'
+# Crear archivos básicos
+$mainContent = @"
 """Main module following Python modern standards."""
 
 from __future__ import annotations
@@ -96,79 +61,32 @@ async def main() -> dict[str, Any]:
 if __name__ == "__main__":
     result = asyncio.run(main())
     print(result)
-EOF
-fi
+"@
 
-# Crear test
-if download_file "$REPO_URL/templates/test_main.py.template" "tests/test_main.py" "Test template"; then
-    sed -i.bak "s/PROJECT_NAME_PLACEHOLDER/$(echo "$PROJECT_NAME" | tr '-' '_')/g" tests/test_main.py && rm -f tests/test_main.py.bak
-else
-    cat > tests/test_main.py << EOF
+$testContent = @"
 """Tests for main module."""
 
 import pytest
 
-from $(echo "$PROJECT_NAME" | tr '-' '_').main import main
+from $($ProjectName -replace '-', '_').main import main
 
 
 @pytest.mark.asyncio
 async def test_main():
-    """Test main function returns expected structure."""
+    """Test main function returns expected structure.""" 
     result = await main()
     
     assert isinstance(result, dict)
     assert "status" in result
     assert result["status"] == "success"
-EOF
-fi
+"@
 
-# Crear py.typed
-touch "src/$(echo "$PROJECT_NAME" | tr '-' '_')/py.typed"
+Set-Content -Path "src/$($ProjectName -replace '-', '_')/main.py" -Value $mainContent
+Set-Content -Path "tests/test_main.py" -Value $testContent
+New-Item -Path "src/$($ProjectName -replace '-', '_')/py.typed" -ItemType File
 
-# Crear script de verificación
-mkdir -p scripts
-if download_file "$REPO_URL/templates/check.sh" "scripts/check.sh" "Check script"; then
-    chmod +x scripts/check.sh
-else
-    cat > scripts/check.sh << 'EOF'
-#!/bin/bash
-set -e
+# Instalar dependencias
+uv add --dev ruff mypy pytest pytest-cov pytest-asyncio
 
-echo "🔍 Verificando estándares Python..."
-
-echo "📋 Ruff linting..."
-uv run ruff check .
-
-echo "🎨 Ruff formatting..."
-uv run ruff format --check .
-
-echo "🔍 MyPy type checking..."
-uv run mypy src/
-
-echo "🧪 Tests con cobertura..."
-uv run pytest --cov=src --cov-fail-under=80
-
-echo "✅ Todos los checks pasaron!"
-EOF
-    chmod +x scripts/check.sh
-fi
-
-echo "📦 Instalando dependencias de desarrollo..."
-uv add --dev ruff mypy pytest pytest-cov pytest-asyncio pre-commit bandit
-
-echo "🔧 Configurando pre-commit hooks..."
-uv run pre-commit install 2>/dev/null || echo "⚠️ Pre-commit hooks no configurados (requiere archivos de template)"
-
-echo ""
-echo "✅ Proyecto $PROJECT_NAME creado exitosamente!"
-echo ""
-echo "📋 Próximos pasos:"
-echo "1. cd $PROJECT_NAME"
-echo "2. code . (abrir en VS Code con Claude)"
-echo ""
-echo "🔧 Comandos disponibles:"
-echo "uv run python -m $(echo "$PROJECT_NAME" | tr '-' '_').main"
-echo "uv run pytest"
-echo "./scripts/check.sh"
-echo ""
-echo "📖 Para usar con Claude Code, revisar .claude.md"
+Write-Host "✅ Proyecto $ProjectName creado exitosamente!" -ForegroundColor Green
+Write-Host "📋 Ejecutar: code . para abrir en VS Code" -ForegroundColor Cyan
